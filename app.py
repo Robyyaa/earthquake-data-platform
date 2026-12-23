@@ -4,25 +4,30 @@ st.set_page_config(page_title="Dashboard Gempa", layout="wide")
 
 @st.cache_data(ttl=300)
 def load():
+    """Mengembalikan (fact, riwayat run, sumber). Sumber: 'db' atau 'dummy'."""
     try:
-        url = st.secrets["postgresql://postgres.voamgqmygsolcipbqmge:%Anggot4Z930p@aws-1-eu-west-1.pooler.supabase.com:5432/postgres"]
+        url = st.secrets["DB_URL"]
     except (KeyError, FileNotFoundError):
-        return pd.read_csv("data/sample_fact_events.csv"), pd.DataFrame(), True
+        # Hanya dipakai kalau secret memang belum diisi. Error koneksi TIDAK ditangkap di sini.
+        return pd.read_csv("data/sample_fact_events.csv"), pd.DataFrame(), "dummy"
     import psycopg2
     conn = psycopg2.connect(url)
-    def q(sql):
-        with conn.cursor() as cur:
-            cur.execute(sql)
-            return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
     try:
-        return q("select * from fact_events"), q("select * from pipeline_runs order by run_at desc"), False
+        def q(sql):
+            with conn.cursor() as cur:
+                cur.execute(sql)
+                return pd.DataFrame(cur.fetchall(), columns=[d[0] for d in cur.description])
+        return (q("select * from fact_events"),
+                q("select * from pipeline_runs order by run_at desc"),
+                "db")
     finally:
         conn.close()
 
-df, runs, dummy = load()
+df, runs, sumber = load()
 st.title("Dashboard Gempa Bumi")
 st.caption("Semua waktu dalam UTC")
-if dummy: st.warning("Memakai DATA DUMMY")
+if sumber == "dummy":
+    st.warning("Memakai DATA DUMMY: secret DB_URL belum diisi di Settings → Secrets.")
 if df.empty:
     st.info("Belum ada data")
     st.stop()
@@ -37,11 +42,12 @@ f = df.copy()
 if len(dates) == 2:
     f = f[f.event_time_utc.dt.date.between(*dates)]
 labels = {"region": "Wilayah", "magnitude_category": "Kategori magnitudo",
-          "depth_category": "Kategori kedalaman", "alert": "Level alert",
+          "depth_category": "Kategori kedalaman", "alert": "Level alert (risiko)",
           "event_type": "Jenis kejadian", "tsunami": "Penanda tsunami (0/1)"}
 for col, label in labels.items():
     pick = s.multiselect(label, sorted(df[col].dropna().unique()))
-    if pick: f = f[f[col].isin(pick)]
+    if pick:
+        f = f[f[col].isin(pick)]
 for col, label in {"magnitude": "Magnitudo", "depth_km": "Kedalaman (km)"}.items():
     a, b = float(df[col].min()), float(df[col].max())
     if a < b:
